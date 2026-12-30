@@ -77,7 +77,7 @@ public sealed class AppConfig
     public void Sanitize()
     {
         if (LocalSocks5Port is < 1024 or > 65535) LocalSocks5Port = 10808;
-        if (TorSocksPort is < 1024 or > 65535) TorSocks5Port = 19050;
+        if (TorSocksPort is < 1024 or > 65535) TorSocksPort = 19050;
         if (TorControlPort is < 1024 or > 65535) TorControlPort = 19051;
         if (CheckTimeoutSeconds is < 2 or > 60) CheckTimeoutSeconds = 6;
         if (MaxConcurrentChecks is < 1 or > 100) MaxConcurrentChecks = 20;
