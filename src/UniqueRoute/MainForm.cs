@@ -72,8 +72,11 @@ public sealed class MainForm : Form
     private NumericUpDown _numWarmTarget = null!;
     private NumericUpDown _numMaxRetries = null!;
     private CheckBox _chkAutoConnect = null!;
+    private CheckBox _chkRotatePerConn = null!;
     private TextBox _txtHotkey = null!;
     private ComboBox _cmbDnsMode = null!;
+    private CheckBox _chkApiPrecheck = null!;
+    private TextBox _txtApiPrecheckUrl = null!;
 
     // Tab 3: Used IPs & History
     private TextBox _txtHistorySearch = null!;
@@ -100,7 +103,10 @@ public sealed class MainForm : Form
         _torController = new TorController(_logger, _processCleanup);
         _scraper = new ProxyScraperService(_logger);
         _healthPool = new HealthCheckPool(_logger, _usedIpStore, _torController, _scraper);
-        _socks5Server = new LocalSocks5Server(_logger);
+        _socks5Server = new LocalSocks5Server(_logger)
+        {
+            PerConnectionCandidateProvider = AcquireFreshUniqueForConnectionAsync
+        };
         _proxiFyre = new ProxiFyreManager(_logger, _processCleanup);
         _deps = new DependencyManager(_logger);
 
@@ -568,8 +574,9 @@ public sealed class MainForm : Form
         _chkTor = new CheckBox { Text = "Tor ExitNodes Pinning", AutoSize = true, ForeColor = TextColor, Margin = new Padding(0, 0, 18, 0) };
         _chkSocks5Feeds = new CheckBox { Text = "Free SOCKS5 Feeds", AutoSize = true, ForeColor = TextColor, Margin = new Padding(0, 0, 18, 0) };
         _chkHttpFeeds = new CheckBox { Text = "Free HTTP Feeds", AutoSize = true, ForeColor = TextColor, Margin = new Padding(0, 0, 18, 0) };
-        _chkAutoConnect = new CheckBox { Text = "Auto-connect on launch", AutoSize = true, ForeColor = TextColor };
-        toggles.Controls.AddRange(new Control[] { _chkTor, _chkSocks5Feeds, _chkHttpFeeds, _chkAutoConnect });
+        _chkAutoConnect = new CheckBox { Text = "Auto-connect on launch", AutoSize = true, ForeColor = TextColor, Margin = new Padding(0, 0, 18, 0) };
+        _chkRotatePerConn = new CheckBox { Text = "Every-Time New Unique IP (auto-rotate per connection)", AutoSize = true, ForeColor = ConnectedColor, Font = new Font("Segoe UI", 9f, FontStyle.Bold) };
+        toggles.Controls.AddRange(new Control[] { _chkTor, _chkSocks5Feeds, _chkHttpFeeds, _chkAutoConnect, _chkRotatePerConn });
         tbl.Controls.Add(toggles, 0, 0);
         tbl.SetColumnSpan(toggles, 4);
 
@@ -579,7 +586,7 @@ public sealed class MainForm : Form
         _numTorControlPort = AddNumRow(tbl, 2, 0, "Tor ControlPort:", 1024, 65535);
         _numTimeout = AddNumRow(tbl, 2, 2, "Check Timeout (s):", 2, 60);
         _numConcurrency = AddNumRow(tbl, 3, 0, "Max Concurrent Checks:", 1, 100);
-        _numWarmTarget = AddNumRow(tbl, 3, 2, "Warm Pool Target:", 1, 50);
+        _numWarmTarget = AddNumRow(tbl, 3, 2, "Warm Pool Target:", 1, 100);
         _numMaxRetries = AddNumRow(tbl, 4, 0, "Max Retries / Refresh:", 5, 200);
 
         tbl.Controls.Add(new Label { Text = "Global Hotkey:", AutoSize = true, ForeColor = MutedColor, Margin = new Padding(0, 9, 8, 6) }, 2, 4);
@@ -591,9 +598,30 @@ public sealed class MainForm : Form
         _cmbDnsMode.Items.AddRange(new object[] { "Direct", "Proxy" });
         tbl.Controls.Add(_cmbDnsMode, 1, 5);
 
+        _chkApiPrecheck = new CheckBox
+        {
+            Text = "Pre-check IPs against Target API URL (200/401/404 = pass, 403/429 = skip; no API key sent)",
+            AutoSize = true,
+            ForeColor = TextColor,
+            Margin = new Padding(0, 10, 0, 4)
+        };
+        tbl.Controls.Add(_chkApiPrecheck, 0, 6);
+        tbl.SetColumnSpan(_chkApiPrecheck, 2);
+
+        _txtApiPrecheckUrl = new TextBox
+        {
+            Dock = DockStyle.Fill,
+            BackColor = InputBgColor,
+            ForeColor = TextColor,
+            BorderStyle = BorderStyle.FixedSingle,
+            Margin = new Padding(0, 6, 0, 4)
+        };
+        tbl.Controls.Add(_txtApiPrecheckUrl, 2, 6);
+        tbl.SetColumnSpan(_txtApiPrecheckUrl, 2);
+
         // Feed URLs
         var lblFeeds = new Label { Text = "Proxy Feed URLs (one per line, plain-text or JSON):", AutoSize = true, ForeColor = MutedColor, Margin = new Padding(0, 12, 0, 4) };
-        tbl.Controls.Add(lblFeeds, 0, 6);
+        tbl.Controls.Add(lblFeeds, 0, 7);
         tbl.SetColumnSpan(lblFeeds, 4);
 
         _txtFeedUrls = new TextBox
@@ -607,7 +635,7 @@ public sealed class MainForm : Form
             BorderStyle = BorderStyle.FixedSingle,
             Font = new Font("Consolas", 9f)
         };
-        tbl.Controls.Add(_txtFeedUrls, 0, 7);
+        tbl.Controls.Add(_txtFeedUrls, 0, 8);
         tbl.SetColumnSpan(_txtFeedUrls, 4);
 
         var btnRow = new FlowLayoutPanel { AutoSize = true, BackColor = CardColor, Margin = new Padding(0, 12, 0, 4) };
@@ -645,7 +673,7 @@ public sealed class MainForm : Form
         };
 
         btnRow.Controls.AddRange(new Control[] { btnSaveSettings, btnRefreshFeeds, btnExportTxt, btnClearCache, btnResetUsed });
-        tbl.Controls.Add(btnRow, 0, 8);
+        tbl.Controls.Add(btnRow, 0, 9);
         tbl.SetColumnSpan(btnRow, 4);
 
         card.Controls.Add(tbl);
@@ -835,6 +863,7 @@ public sealed class MainForm : Form
         SaveControlsToConfig();
         SetState(EngineConnectionState.Connecting);
         _engineCts?.Dispose();
+        _perConnRotateLock.Dispose();
         _engineCts = new CancellationTokenSource();
         var ct = _engineCts.Token;
 
@@ -991,6 +1020,8 @@ public sealed class MainForm : Form
         }
 
         _config.HealthTestUrl = _txtHealthUrl.Text.Trim();
+        _config.EnableTargetApiPrecheck = _chkApiPrecheck.Checked;
+        _config.TargetApiPrecheckUrl = _txtApiPrecheckUrl.Text.Trim();
         _config.SaveAtomic();
 
         _lblHealthResult.ForeColor = MutedColor;
@@ -1163,6 +1194,8 @@ public sealed class MainForm : Form
         _chkSocks5Feeds.Checked = _config.EnableSocks5Feeds;
         _chkHttpFeeds.Checked = _config.EnableHttpFeeds;
         _chkAutoConnect.Checked = _config.AutoConnectOnLaunch;
+        _chkRotatePerConn.Checked = _config.RotateOnEveryConnection;
+        _socks5Server.RotateOnEveryConnection = _config.RotateOnEveryConnection;
         _numLocalPort.Value = _config.LocalSocks5Port;
         _numTorSocksPort.Value = _config.TorSocksPort;
         _numTorControlPort.Value = _config.TorControlPort;
@@ -1172,6 +1205,8 @@ public sealed class MainForm : Form
         _numMaxRetries.Value = _config.MaxAutoRetriesPerRefresh;
         _txtHotkey.Text = _config.RefreshHotkey;
         _txtHealthUrl.Text = _config.HealthTestUrl;
+        _chkApiPrecheck.Checked = _config.EnableTargetApiPrecheck;
+        _txtApiPrecheckUrl.Text = _config.TargetApiPrecheckUrl;
         _cmbDnsMode.SelectedItem = _config.ProxiFyreDnsMode.Equals("Proxy", StringComparison.OrdinalIgnoreCase) ? "Proxy" : "Direct";
         _txtFeedUrls.Text = string.Join(Environment.NewLine, _config.ProxyFeedUrls);
     }
@@ -1182,6 +1217,8 @@ public sealed class MainForm : Form
         _config.EnableSocks5Feeds = _chkSocks5Feeds.Checked;
         _config.EnableHttpFeeds = _chkHttpFeeds.Checked;
         _config.AutoConnectOnLaunch = _chkAutoConnect.Checked;
+        _config.RotateOnEveryConnection = _chkRotatePerConn.Checked;
+        _socks5Server.RotateOnEveryConnection = _config.RotateOnEveryConnection;
         _config.LocalSocks5Port = (int)_numLocalPort.Value;
         _config.TorSocksPort = (int)_numTorSocksPort.Value;
         _config.TorControlPort = (int)_numTorControlPort.Value;
@@ -1191,6 +1228,8 @@ public sealed class MainForm : Form
         _config.MaxAutoRetriesPerRefresh = (int)_numMaxRetries.Value;
         _config.RefreshHotkey = _txtHotkey.Text.Trim();
         _config.HealthTestUrl = _txtHealthUrl.Text.Trim();
+        _config.EnableTargetApiPrecheck = _chkApiPrecheck.Checked;
+        _config.TargetApiPrecheckUrl = _txtApiPrecheckUrl.Text.Trim();
         _config.ProxiFyreDnsMode = _cmbDnsMode.SelectedItem?.ToString() ?? "Direct";
         _config.ProxyFeedUrls = _txtFeedUrls.Lines
             .Select(l => l.Trim())
@@ -1446,6 +1485,43 @@ public sealed class MainForm : Form
         return grid;
     }
 
+    private readonly SemaphoreSlim _perConnRotateLock = new(1, 1);
+
+    private async Task<ProxyCandidate?> AcquireFreshUniqueForConnectionAsync(CancellationToken ct)
+    {
+        if (!_perConnRotateLock.Wait(0))
+        {
+            await _perConnRotateLock.WaitAsync(ct).ConfigureAwait(false);
+        }
+        try
+        {
+            var (candidate, skipped) = await _healthPool.AcquireNextUniqueAsync(_config, ct).ConfigureAwait(false);
+            if (candidate == null || string.IsNullOrWhiteSpace(candidate.VerifiedExitIp))
+            {
+                _logger.Warn($"Every-Time Unique IP: no fresh unused IP available (skipped {skipped}). Blocking connection (fail-closed).");
+                return null;
+            }
+
+            _usedIpStore.MarkUsed(candidate.VerifiedExitIp, candidate.DisplaySource, IpRecordStatus.USED, candidate.LatencyMs, "Auto-rotated per connection");
+            _socks5Server.SetActiveCandidate(candidate);
+            _logger.Info($"New unique IP for connection: {candidate.VerifiedExitIp} ({candidate.DisplaySource}, {candidate.LatencyMs} ms)");
+            if (!IsDisposed && !_shuttingDown)
+            {
+                try { BeginInvoke(UpdateHeaderVisuals); } catch { }
+            }
+            RefreshHistoryGridSafe();
+            return candidate;
+        }
+        catch
+        {
+            return null;
+        }
+        finally
+        {
+            _perConnRotateLock.Release();
+        }
+    }
+
     private void OnFormClosing(object? sender, FormClosingEventArgs e)
     {
         _shuttingDown = true;
@@ -1464,5 +1540,6 @@ public sealed class MainForm : Form
         _processCleanup.Dispose();
         _usedIpStore.Dispose();
         _engineCts?.Dispose();
+        _perConnRotateLock.Dispose();
     }
 }

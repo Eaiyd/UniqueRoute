@@ -34,6 +34,8 @@ public sealed class LocalSocks5Server : IDisposable
     public int ActiveConnectionCount => _activeRelays.Count;
 
     public event Action<string>? UpstreamError;
+    public Func<CancellationToken, Task<ProxyCandidate?>>? PerConnectionCandidateProvider { get; set; }
+    public bool RotateOnEveryConnection { get; set; }
 
     public LocalSocks5Server(LoggerService logger)
     {
@@ -259,8 +261,27 @@ public sealed class LocalSocks5Server : IDisposable
             if (!await ReadExactAsync(stream, portBuf, 2, ct).ConfigureAwait(false)) return;
             int targetPort = (portBuf[0] << 8) | portBuf[1];
 
-            // Re-check candidate before opening upstream socket (fail closed)
-            candidate = _activeCandidate;
+            // Optionally grab a brand-new unique IP for every new outbound connection
+            if (RotateOnEveryConnection && PerConnectionCandidateProvider != null && _killSwitchArmed && !_isRotating)
+            {
+                var fresh = await PerConnectionCandidateProvider(ct).ConfigureAwait(false);
+                if (fresh != null)
+                {
+                    candidate = fresh;
+                }
+                else
+                {
+                    // Fail closed if strict unique rotation cannot acquire a fresh unused IP
+                    await SendSocks5ReplyAsync(stream, 0x01, ct).ConfigureAwait(false);
+                    return;
+                }
+            }
+            else
+            {
+                // Re-check candidate before opening upstream socket (fail closed)
+                candidate = _activeCandidate;
+            }
+
             if (!_killSwitchArmed || _isRotating || candidate == null)
             {
                 await SendSocks5ReplyAsync(stream, 0x01, ct).ConfigureAwait(false);

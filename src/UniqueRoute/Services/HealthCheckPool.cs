@@ -28,6 +28,7 @@ public sealed class HealthCheckPool : IDisposable
 
     private CancellationTokenSource? _workerCts;
     private Task? _workerTask;
+    private volatile AppConfig? _activeConfig;
     private int _skippedCount;
     private int _disposed;
 
@@ -109,6 +110,7 @@ public sealed class HealthCheckPool : IDisposable
 
     public void StartBackgroundWarmup(AppConfig config)
     {
+        _activeConfig = config;
         StopBackgroundWarmup();
         _workerCts = new CancellationTokenSource();
         var ct = _workerCts.Token;
@@ -151,6 +153,7 @@ public sealed class HealthCheckPool : IDisposable
         AppConfig config,
         CancellationToken ct)
     {
+        _activeConfig = config;
         int skippedLocal = 0;
 
         // 1. Instant swap from Warm Pool
@@ -433,6 +436,22 @@ public sealed class HealthCheckPool : IDisposable
                 Interlocked.Increment(ref _skippedCount);
                 _usedIpStore.LogEvent(normalized, candidate.DisplaySource, IpRecordStatus.DUPLICATE_SKIPPED, sw.ElapsedMilliseconds, candidate.ToString());
                 return null;
+            }
+
+            // Optional unauthenticated Target API pre-check (never sends any API key)
+            var activeCfg = _activeConfig;
+            if (activeCfg != null && activeCfg.EnableTargetApiPrecheck &&
+                !string.IsNullOrWhiteSpace(activeCfg.TargetApiPrecheckUrl))
+            {
+                var pre = await TestUrlThroughProxyAsync(candidate, activeCfg.TargetApiPrecheckUrl.Trim(), timeout, ct)
+                    .ConfigureAwait(false);
+                bool apiPass = pre.Ok && (pre.StatusCode == 200 || pre.StatusCode == 401 || pre.StatusCode == 404);
+                if (!apiPass)
+                {
+                    Interlocked.Increment(ref _skippedCount);
+                    _usedIpStore.LogEvent(normalized, candidate.DisplaySource, IpRecordStatus.DEAD, pre.LatencyMs, $"API precheck skipped: {pre.Message}");
+                    return null;
+                }
             }
 
             candidate.VerifiedExitIp = normalized;

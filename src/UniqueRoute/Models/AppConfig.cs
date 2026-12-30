@@ -15,6 +15,7 @@ public sealed class AppConfig
 
     public bool AutoConnectOnLaunch { get; set; } = false;
     public bool IncludeChildrenDefault { get; set; } = true;
+    public bool RotateOnEveryConnection { get; set; } = false;
 
     public int CheckTimeoutSeconds { get; set; } = 6;
     public int MaxConcurrentChecks { get; set; } = 20;
@@ -23,6 +24,8 @@ public sealed class AppConfig
 
     public string RefreshHotkey { get; set; } = "Ctrl+Shift+R";
     public string HealthTestUrl { get; set; } = "https://api.ipify.org";
+    public bool EnableTargetApiPrecheck { get; set; } = false;
+    public string TargetApiPrecheckUrl { get; set; } = "https://api.openai.com/v1/models";
 
     /// <summary>
     /// DNS policy mode for ProxiFyre ("Direct" or "Proxy").
@@ -35,6 +38,10 @@ public sealed class AppConfig
 
     public List<string> ProxyFeedUrls { get; set; } = new()
     {
+        "https://api.proxyscrape.com/v4/free-proxy-list/get?request=display_proxies&proxy_format=protocolipport&format=text",
+        "https://proxylist.geonode.com/api/proxy-list?limit=500&page=1&sort_by=lastChecked&sort_type=desc",
+        "https://raw.githubusercontent.com/proxifly/free-proxy-list/main/proxies/protocols/socks5/data.txt",
+        "https://raw.githubusercontent.com/proxifly/free-proxy-list/main/proxies/protocols/http/data.txt",
         "https://raw.githubusercontent.com/TheSpeedX/PROXY-List/master/socks5.txt",
         "https://raw.githubusercontent.com/TheSpeedX/PROXY-List/master/http.txt",
         "https://raw.githubusercontent.com/monosans/proxy-list/main/proxies/socks5.txt",
@@ -81,7 +88,7 @@ public sealed class AppConfig
         if (TorControlPort is < 1024 or > 65535) TorControlPort = 19051;
         if (CheckTimeoutSeconds is < 2 or > 60) CheckTimeoutSeconds = 6;
         if (MaxConcurrentChecks is < 1 or > 100) MaxConcurrentChecks = 20;
-        if (WarmPoolTarget is < 1 or > 50) WarmPoolTarget = 8;
+        if (WarmPoolTarget is < 1 or > 100) WarmPoolTarget = 8;
         if (MaxAutoRetriesPerRefresh is < 5 or > 200) MaxAutoRetriesPerRefresh = 50;
         if (string.IsNullOrWhiteSpace(RefreshHotkey)) RefreshHotkey = "Ctrl+Shift+R";
         if (string.IsNullOrWhiteSpace(ProxiFyreDnsMode) ||

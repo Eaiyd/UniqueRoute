@@ -172,10 +172,23 @@ public sealed partial class ProxyScraperService
                 ExtractFromJson(arr, defaultKind, includeSocks5, includeHttp, output);
                 return;
             }
+            if (el.TryGetProperty("data", out var dataArr) && dataArr.ValueKind == JsonValueKind.Array)
+            {
+                ExtractFromJson(dataArr, defaultKind, includeSocks5, includeHttp, output);
+                return;
+            }
 
             string? host = TryGetString(el, "ip") ?? TryGetString(el, "host") ?? TryGetString(el, "address");
             int port = TryGetInt(el, "port");
             string? proto = TryGetString(el, "protocol") ?? TryGetString(el, "type");
+            if (string.IsNullOrWhiteSpace(proto) &&
+                el.TryGetProperty("protocols", out var protos) &&
+                protos.ValueKind == JsonValueKind.Array &&
+                protos.GetArrayLength() > 0 &&
+                protos[0].ValueKind == JsonValueKind.String)
+            {
+                proto = protos[0].GetString();
+            }
 
             if (!string.IsNullOrWhiteSpace(host) && port is >= 1 and <= 65535)
             {
