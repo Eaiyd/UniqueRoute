@@ -2,11 +2,13 @@ name: Unpack & Build UniqueRoute
 
 on:
   push:
-    branches: [ main ]
+    branches: [ main, master ]
+  pull_request:
+    branches: [ main, master ]
   workflow_dispatch:
 
 jobs:
-  unpack-and-build:
+  build:
     runs-on: windows-latest
     permissions:
       contents: write
@@ -24,15 +26,14 @@ jobs:
           [IO.File]::WriteAllBytes("UniqueRoute-repo.zip", $bytes)
           Expand-Archive -Path "UniqueRoute-repo.zip" -DestinationPath "_unpacked" -Force
           $src = Join-Path "_unpacked" "UniqueRoute"
-          Get-ChildItem -Path $src -Force | ForEach-Object { Copy-Item -Path $_.FullName -Destination "." -Recurse -Force }
+          Get-ChildItem -Path $src -Force | Where-Object { $_.Name -ne ".github" } | ForEach-Object { Copy-Item -Path $_.FullName -Destination "." -Recurse -Force }
           Remove-Item -Path "_unpacked" -Recurse -Force
           Remove-Item -Path "UniqueRoute-repo.zip" -Force
           Remove-Item -Path "UniqueRoute-bundle.txt" -Force
-          Remove-Item -Path ".github/workflows/bootstrap.yml" -Force
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add -A
-          git commit -m "Add complete UniqueRoute .NET 8 source and build workflow"
+          git commit -m "Add complete UniqueRoute .NET 8 WinForms source code"
           git push
 
       - name: Setup .NET 8 SDK
