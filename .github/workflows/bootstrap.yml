@@ -1,0 +1,81 @@
+name: Unpack & Build UniqueRoute
+
+on:
+  push:
+    branches: [ main ]
+  workflow_dispatch:
+
+jobs:
+  unpack-and-build:
+    runs-on: windows-latest
+    permissions:
+      contents: write
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Unpack UniqueRoute-bundle.txt and commit source files
+        if: hashFiles('UniqueRoute-bundle.txt') != ''
+        shell: pwsh
+        run: |
+          $b64 = (Get-Content -Path "UniqueRoute-bundle.txt" -Raw) -replace '\s+', ''
+          $bytes = [Convert]::FromBase64String($b64)
+          [IO.File]::WriteAllBytes("UniqueRoute-repo.zip", $bytes)
+          Expand-Archive -Path "UniqueRoute-repo.zip" -DestinationPath "_unpacked" -Force
+          $src = Join-Path "_unpacked" "UniqueRoute"
+          Get-ChildItem -Path $src -Force | ForEach-Object { Copy-Item -Path $_.FullName -Destination "." -Recurse -Force }
+          Remove-Item -Path "_unpacked" -Recurse -Force
+          Remove-Item -Path "UniqueRoute-repo.zip" -Force
+          Remove-Item -Path "UniqueRoute-bundle.txt" -Force
+          Remove-Item -Path ".github/workflows/bootstrap.yml" -Force
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git commit -m "Add complete UniqueRoute .NET 8 source and build workflow"
+          git push
+
+      - name: Setup .NET 8 SDK
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+
+      - name: Restore dependencies
+        run: dotnet restore src/UniqueRoute/UniqueRoute.csproj -r win-x64
+
+      - name: Build (Release)
+        run: dotnet build src/UniqueRoute/UniqueRoute.csproj -c Release --no-restore
+
+      - name: Publish standalone win-x64 single-file EXE
+        run: |
+          dotnet publish src/UniqueRoute/UniqueRoute.csproj `
+            -c Release `
+            -r win-x64 `
+            --self-contained true `
+            -p:PublishSingleFile=true `
+            -p:IncludeNativeLibrariesForSelfExtract=true `
+            -p:EnableCompressionInSingleFile=true `
+            -p:PublishTrimmed=false `
+            -p:DebugType=none `
+            -p:DebugSymbols=false `
+            -o publish/win-x64
+
+      - name: Verify output artifact
+        shell: pwsh
+        run: |
+          $exe = Join-Path "publish/win-x64" "UniqueRoute.exe"
+          if (-not (Test-Path $exe)) {
+            Write-Error "Expected artifact not found: $exe"
+            exit 1
+          }
+          $sizeMb = [math]::Round((Get-Item $exe).Length / 1MB, 2)
+          Write-Host "Successfully built UniqueRoute.exe ($sizeMb MB)"
+          Get-ChildItem -Path "publish/win-x64"
+
+      - name: Upload UniqueRoute.exe artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: UniqueRoute-win-x64
+          path: publish/win-x64/UniqueRoute.exe
+          if-no-files-found: error
+          retention-days: 30
