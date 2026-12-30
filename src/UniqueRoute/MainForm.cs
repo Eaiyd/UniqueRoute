@@ -45,6 +45,7 @@ public sealed class MainForm : Form
     private Button _btnConnect = null!;
     private Button _btnRefresh = null!;
     private Button _btnDisconnect = null!;
+    private Label _lblHotkeyHint = null!;
 
     // Counters Strip
     private Label _lblUsedCount = null!;
@@ -185,6 +186,13 @@ public sealed class MainForm : Form
         BackColor = BgColor;
         ForeColor = TextColor;
         Font = new Font("Segoe UI", 9.5f, FontStyle.Regular);
+        try
+        {
+            var exePath = Environment.ProcessPath;
+            if (!string.IsNullOrEmpty(exePath) && File.Exists(exePath))
+                Icon = Icon.ExtractAssociatedIcon(exePath);
+        }
+        catch { }
 
         var root = new TableLayoutPanel
         {
@@ -338,9 +346,9 @@ public sealed class MainForm : Form
         _btnDisconnect.Enabled = false;
         _btnDisconnect.Click += (_, _) => DisconnectEngine();
 
-        var lblHint = new Label
+        _lblHotkeyHint = new Label
         {
-            Text = "Hotkey: Ctrl+Shift+R",
+            Text = $"Hotkey: {_config.RefreshHotkey}",
             AutoSize = true,
             ForeColor = MutedColor,
             Margin = new Padding(14, 11, 0, 0)
@@ -349,7 +357,7 @@ public sealed class MainForm : Form
         panel.Controls.Add(_btnConnect);
         panel.Controls.Add(_btnRefresh);
         panel.Controls.Add(_btnDisconnect);
-        panel.Controls.Add(lblHint);
+        panel.Controls.Add(_lblHotkeyHint);
         return panel;
     }
 
@@ -1015,8 +1023,8 @@ public sealed class MainForm : Form
         var proxiedTask = _healthPool.VerifyLocalSocks5EgressAsync(_socks5Server.ListeningPort, TimeSpan.FromSeconds(12), CancellationToken.None);
         await Task.WhenAll(directTask, proxiedTask);
 
-        var directIp = directTask.Result;
-        var proxied = proxiedTask.Result;
+        var directIp = await directTask;
+        var proxied = await proxiedTask;
 
         if (!proxied.Ok || string.IsNullOrEmpty(proxied.ExitIp))
         {
@@ -1143,6 +1151,10 @@ public sealed class MainForm : Form
         _config.TargetApps[e.RowIndex].Enabled = Convert.ToBoolean(row.Cells["Enabled"].Value ?? false);
         _config.TargetApps[e.RowIndex].IncludeChildren = Convert.ToBoolean(row.Cells["IncludeChildren"].Value ?? true);
         _config.SaveAtomic();
+        if (_proxiFyre.IsRunning)
+        {
+            _proxiFyre.Start(_config, _socks5Server.ListeningPort);
+        }
     }
 
     private void LoadConfigIntoControls()
@@ -1188,6 +1200,7 @@ public sealed class MainForm : Form
 
         _config.SaveAtomic();
         _globalHotkey?.TryRegister(_config.RefreshHotkey);
+        if (_lblHotkeyHint != null) _lblHotkeyHint.Text = $"Hotkey: {_config.RefreshHotkey}";
     }
 
     private void RefreshTargetAppsGrid()
