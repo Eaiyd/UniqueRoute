@@ -224,14 +224,18 @@ public sealed class MainForm : Form
     private Control BuildStatusHeaderCard()
     {
         var card = CreateCardPanel(new Padding(14, 12, 14, 12));
+        card.AutoSize = true;
+        card.AutoSizeMode = AutoSizeMode.GrowAndShrink;
+        card.Dock = DockStyle.Fill;
         card.Margin = new Padding(0, 0, 0, 10);
 
         var layout = new TableLayoutPanel
         {
-            Dock = DockStyle.Fill,
+            Dock = DockStyle.Top,
             ColumnCount = 5,
             RowCount = 1,
             AutoSize = true,
+            AutoSizeMode = AutoSizeMode.GrowAndShrink,
             BackColor = CardColor
         };
         layout.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize)); // Badge
@@ -399,14 +403,17 @@ public sealed class MainForm : Form
     private Label CreateCounterCard(TableLayoutPanel parent, int col, string title, string value)
     {
         var card = CreateCardPanel(new Padding(12, 8, 12, 8));
+        card.AutoSize = true;
+        card.AutoSizeMode = AutoSizeMode.GrowAndShrink;
         card.Margin = new Padding(col == 0 ? 0 : 5, 0, col == 3 ? 0 : 5, 0);
 
         var stack = new TableLayoutPanel
         {
-            Dock = DockStyle.Fill,
+            Dock = DockStyle.Top,
             ColumnCount = 1,
             RowCount = 2,
             AutoSize = true,
+            AutoSizeMode = AutoSizeMode.GrowAndShrink,
             BackColor = CardColor
         };
         var lblTitle = new Label
@@ -457,8 +464,8 @@ public sealed class MainForm : Form
             RowCount = 2,
             BackColor = BgColor
         };
-        layout.RowStyles.Add(new RowStyle(SizeType.Percent, 65));
-        layout.RowStyles.Add(new RowStyle(SizeType.Percent, 35));
+        layout.RowStyles.Add(new RowStyle(SizeType.Percent, 60));
+        layout.RowStyles.Add(new RowStyle(SizeType.Percent, 40));
 
         // Card 1: Target .exe manager
         var appsCard = CreateCardPanel(new Padding(12));
@@ -504,7 +511,10 @@ public sealed class MainForm : Form
 
         // Card 2: Quick Health Test + No-Leak Self-Test
         var testCard = CreateCardPanel(new Padding(12));
-        var testLayout = new TableLayoutPanel { Dock = DockStyle.Fill, RowCount = 3, ColumnCount = 1, BackColor = CardColor };
+        var testLayout = new TableLayoutPanel { Dock = DockStyle.Fill, RowCount = 3, ColumnCount = 1, AutoSize = true, BackColor = CardColor };
+        testLayout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        testLayout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        testLayout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
 
         var testTitle = new Label
         {
@@ -569,8 +579,9 @@ public sealed class MainForm : Form
         var card = CreateCardPanel(new Padding(14));
         card.Dock = DockStyle.Top;
         card.AutoSize = true;
+        card.AutoSizeMode = AutoSizeMode.GrowAndShrink;
 
-        var tbl = new TableLayoutPanel { Dock = DockStyle.Top, AutoSize = true, ColumnCount = 4, BackColor = CardColor };
+        var tbl = new TableLayoutPanel { Dock = DockStyle.Top, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, ColumnCount = 4, BackColor = CardColor };
         tbl.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
         tbl.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
         tbl.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
@@ -767,36 +778,68 @@ public sealed class MainForm : Form
         layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
 
-        // Setup Checklist Card
-        var setupCard = CreateCardPanel(new Padding(12));
+        // Setup Checklist Card (explicit AutoSize + GrowAndShrink prevents WinForms clipping)
+        var setupCard = CreateCardPanel(new Padding(14));
+        setupCard.AutoSize = true;
+        setupCard.AutoSizeMode = AutoSizeMode.GrowAndShrink;
+        setupCard.Dock = DockStyle.Top;
         setupCard.Margin = new Padding(0, 0, 0, 10);
-        var setupTbl = new TableLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, ColumnCount = 3, BackColor = CardColor };
+
+        var setupTbl = new TableLayoutPanel
+        {
+            Dock = DockStyle.Top,
+            AutoSize = true,
+            AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            ColumnCount = 3,
+            RowCount = 6,
+            BackColor = CardColor
+        };
         setupTbl.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
         setupTbl.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         setupTbl.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        for (int r = 0; r < 6; r++)
+            setupTbl.RowStyles.Add(new RowStyle(SizeType.AutoSize));
 
         _lblAdminStatus = AddSetupRow(setupTbl, 0, "Admin Rights:", "Checking...");
         _lblDriverStatus = AddSetupRow(setupTbl, 1, "Windows Packet Filter Driver:", "Checking...");
-        var btnDriverPage = CreateStyledButton("Open Official Installer Page", BorderColor, TextColor, 200, 27);
+        var btnDriverPage = CreateStyledButton("Open Official Installer Page", BorderColor, TextColor, 215, 30);
+        btnDriverPage.Anchor = AnchorStyles.Right;
         btnDriverPage.Click += (_, _) => OpenUrl(DependencyManager.WinpkFilterDownloadPageUrl);
         setupTbl.Controls.Add(btnDriverPage, 2, 1);
 
         _lblProxiFyreStatus = AddSetupRow(setupTbl, 2, "ProxiFyre Binary (deps/proxifyre/):", "Checking...");
         _lblTorStatus = AddSetupRow(setupTbl, 3, "Tor Expert Bundle (deps/tor/):", "Checking...");
 
-        var depBtns = new FlowLayoutPanel { AutoSize = true, BackColor = CardColor, Margin = new Padding(0, 8, 0, 0) };
-        _btnDownloadDeps = CreateStyledButton("Download / Verify Dependencies", AccentColor, Color.White, 225, 30);
+        var depBtns = new FlowLayoutPanel
+        {
+            Dock = DockStyle.Fill,
+            AutoSize = true,
+            AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            WrapContents = true,
+            BackColor = CardColor,
+            Margin = new Padding(0, 10, 0, 2)
+        };
+        _btnDownloadDeps = CreateStyledButton("Download / Verify Dependencies", AccentColor, Color.White, 235, 32);
+        _btnDownloadDeps.Margin = new Padding(0, 0, 8, 4);
         _btnDownloadDeps.Click += async (_, _) => await DownloadDependenciesAsync();
 
-        var btnOpenDeps = CreateStyledButton("Open deps/ Folder", BorderColor, TextColor, 140, 30);
-        btnOpenDeps.Margin = new Padding(8, 0, 0, 0);
+        var btnRecheck = CreateStyledButton("Re-check Status", BorderColor, TextColor, 130, 32);
+        btnRecheck.Margin = new Padding(0, 0, 8, 4);
+        btnRecheck.Click += (_, _) =>
+        {
+            RefreshEnvironmentBadges();
+            _logger.Info("Refreshed environment dependency status.");
+        };
+
+        var btnOpenDeps = CreateStyledButton("Open deps/ Folder", BorderColor, TextColor, 145, 32);
+        btnOpenDeps.Margin = new Padding(0, 0, 8, 4);
         btnOpenDeps.Click += (_, _) => OpenFolder(Path.Combine(AppContext.BaseDirectory, "deps"));
 
-        var btnOpenLogs = CreateStyledButton("Open Logs Folder", BorderColor, TextColor, 140, 30);
-        btnOpenLogs.Margin = new Padding(8, 0, 0, 0);
+        var btnOpenLogs = CreateStyledButton("Open Logs Folder", BorderColor, TextColor, 145, 32);
+        btnOpenLogs.Margin = new Padding(0, 0, 0, 4);
         btnOpenLogs.Click += (_, _) => OpenFolder(_logger.LogsDirectory);
 
-        depBtns.Controls.AddRange(new Control[] { _btnDownloadDeps, btnOpenDeps, btnOpenLogs });
+        depBtns.Controls.AddRange(new Control[] { _btnDownloadDeps, btnRecheck, btnOpenDeps, btnOpenLogs });
         setupTbl.Controls.Add(depBtns, 0, 4);
         setupTbl.SetColumnSpan(depBtns, 3);
 
@@ -806,7 +849,8 @@ public sealed class MainForm : Form
                    "ProxiFyre DNS routing covers conventional port-53 DNS only; built-in encrypted DNS (DoH/DoT/QUIC) in apps may bypass port-53 rules. " +
                    "Because Tor and HTTP CONNECT proxies are TCP-only (no UDP ASSOCIATE), DNS mode defaults to Direct; domain requests (ATYP=0x03) still resolve remotely through the active upstream.",
             AutoSize = true,
-            MaximumSize = new Size(940, 0),
+            Dock = DockStyle.Fill,
+            MaximumSize = new Size(920, 0),
             ForeColor = WarningColor,
             Font = new Font("Segoe UI", 8.5f),
             Margin = new Padding(0, 8, 0, 0)
@@ -818,6 +862,7 @@ public sealed class MainForm : Form
 
         // Live Scrolling Logs Card
         var logCard = CreateCardPanel(new Padding(10));
+        logCard.Dock = DockStyle.Fill;
         _rtbLogs = new RichTextBox
         {
             Dock = DockStyle.Fill,
