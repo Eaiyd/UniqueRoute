@@ -275,8 +275,15 @@ public sealed class MainForm : Form
             var ip = _socks5Server.ActiveCandidate?.VerifiedExitIp;
             if (!string.IsNullOrWhiteSpace(ip))
             {
-                Clipboard.SetText(ip);
-                _logger.Info($"Copied active IP to clipboard: {ip}");
+                try
+                {
+                    Clipboard.SetText(ip);
+                    _logger.Info($"Copied active IP to clipboard: {ip}");
+                }
+                catch (Exception ex)
+                {
+                    _logger.Warn($"Clipboard is busy; could not copy IP: {ex.Message}");
+                }
             }
         };
         ipFlow.Controls.Add(_lblActiveIp);
@@ -1020,8 +1027,15 @@ public sealed class MainForm : Form
         }
 
         _config.HealthTestUrl = _txtHealthUrl.Text.Trim();
+        bool precheckChanged = _config.EnableTargetApiPrecheck != _chkApiPrecheck.Checked ||
+                               !string.Equals(_config.TargetApiPrecheckUrl, _txtApiPrecheckUrl.Text.Trim(), StringComparison.OrdinalIgnoreCase);
         _config.EnableTargetApiPrecheck = _chkApiPrecheck.Checked;
         _config.TargetApiPrecheckUrl = _txtApiPrecheckUrl.Text.Trim();
+        if (precheckChanged)
+        {
+            _healthPool.ClearUnusedPoolCache();
+            _logger.Info("Target API pre-check changed — cleared unused Warm Pool so upcoming IPs are re-verified.");
+        }
         _config.SaveAtomic();
 
         _lblHealthResult.ForeColor = MutedColor;
@@ -1228,8 +1242,15 @@ public sealed class MainForm : Form
         _config.MaxAutoRetriesPerRefresh = (int)_numMaxRetries.Value;
         _config.RefreshHotkey = _txtHotkey.Text.Trim();
         _config.HealthTestUrl = _txtHealthUrl.Text.Trim();
+        bool precheckChanged = _config.EnableTargetApiPrecheck != _chkApiPrecheck.Checked ||
+                               !string.Equals(_config.TargetApiPrecheckUrl, _txtApiPrecheckUrl.Text.Trim(), StringComparison.OrdinalIgnoreCase);
         _config.EnableTargetApiPrecheck = _chkApiPrecheck.Checked;
         _config.TargetApiPrecheckUrl = _txtApiPrecheckUrl.Text.Trim();
+        if (precheckChanged)
+        {
+            _healthPool.ClearUnusedPoolCache();
+            _logger.Info("Target API pre-check changed — cleared unused Warm Pool so upcoming IPs are re-verified.");
+        }
         _config.ProxiFyreDnsMode = _cmbDnsMode.SelectedItem?.ToString() ?? "Direct";
         _config.ProxyFeedUrls = _txtFeedUrls.Lines
             .Select(l => l.Trim())
@@ -1489,13 +1510,20 @@ public sealed class MainForm : Form
 
     private async Task<ProxyCandidate?> AcquireFreshUniqueForConnectionAsync(CancellationToken ct)
     {
-        if (!_perConnRotateLock.Wait(0))
-        {
-            await _perConnRotateLock.WaitAsync(ct).ConfigureAwait(false);
-        }
+        if (_shuttingDown || IsDisposed) return null;
+
+        bool lockHeld = false;
+        using var boundedCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        boundedCts.CancelAfter(TimeSpan.FromSeconds(Math.Max(10, _config.CheckTimeoutSeconds * 2)));
+
         try
         {
-            var (candidate, skipped) = await _healthPool.AcquireNextUniqueAsync(_config, ct).ConfigureAwait(false);
+            await _perConnRotateLock.WaitAsync(boundedCts.Token).ConfigureAwait(false);
+            lockHeld = true;
+
+            if (_shuttingDown || IsDisposed) return null;
+
+            var (candidate, skipped) = await _healthPool.AcquireNextUniqueAsync(_config, boundedCts.Token).ConfigureAwait(false);
             if (candidate == null || string.IsNullOrWhiteSpace(candidate.VerifiedExitIp))
             {
                 _logger.Warn($"Every-Time Unique IP: no fresh unused IP available (skipped {skipped}). Blocking connection (fail-closed).");
@@ -1512,13 +1540,24 @@ public sealed class MainForm : Form
             RefreshHistoryGridSafe();
             return candidate;
         }
+        catch (ObjectDisposedException)
+        {
+            return null;
+        }
+        catch (OperationCanceledException)
+        {
+            return null;
+        }
         catch
         {
             return null;
         }
         finally
         {
-            _perConnRotateLock.Release();
+            if (lockHeld && !_shuttingDown)
+            {
+                try { _perConnRotateLock.Release(); } catch (ObjectDisposedException) { }
+            }
         }
     }
 
