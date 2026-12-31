@@ -22,7 +22,16 @@ public sealed class ProxiFyreManager : IDisposable
     public string ProxiFyreDir => Path.Combine(AppContext.BaseDirectory, "deps", "proxifyre");
     public string ProxiFyreExePath => Path.Combine(ProxiFyreDir, "ProxiFyre.exe");
     public string AppConfigPath => Path.Combine(ProxiFyreDir, "app-config.json");
-    public bool IsRunning => _process != null && !_process.HasExited;
+    public bool IsRunning
+    {
+        get
+        {
+            try { return _process != null && !_process.HasExited; }
+            catch { return false; }
+        }
+    }
+    public DateTimeOffset? StartedAtUtc { get; private set; }
+    public event Action<int>? ProcessExitedUnexpectedly;
 
     public ProxiFyreManager(LoggerService logger, ProcessCleanup processCleanup)
     {
@@ -81,7 +90,7 @@ public sealed class ProxiFyreManager : IDisposable
                 IncludeChildren = true,
                 Socks5ProxyEndpoint = $"127.0.0.1:{localSocks5Port}",
                 Socks5Transport = "TCP",
-                SupportedProtocols = new List<string> { "TCP" },
+                SupportedProtocols = new List<string> { "TCP", "UDP" },
                 SupportedAddressFamilies = new List<string> { "IPv4", "IPv6" }
             });
         }
@@ -96,7 +105,7 @@ public sealed class ProxiFyreManager : IDisposable
                 IncludeChildren = false,
                 Socks5ProxyEndpoint = $"127.0.0.1:{localSocks5Port}",
                 Socks5Transport = "TCP",
-                SupportedProtocols = new List<string> { "TCP" },
+                SupportedProtocols = new List<string> { "TCP", "UDP" },
                 SupportedAddressFamilies = new List<string> { "IPv4", "IPv6" }
             });
         }
@@ -193,6 +202,13 @@ public sealed class ProxiFyreManager : IDisposable
                 if (!string.IsNullOrWhiteSpace(e.Data))
                     _logger.Warn($"ProxiFyre stderr: {e.Data}");
             };
+            _process.Exited += (s, _) =>
+            {
+                int code = -1;
+                try { if (s is Process proc) code = proc.ExitCode; } catch { }
+                _logger.Error($"ProxiFyre.exe exited (code {code}). Per-app routing is STOPPED.");
+                ProcessExitedUnexpectedly?.Invoke(code);
+            };
 
             if (!_process.Start())
             {
@@ -204,7 +220,8 @@ public sealed class ProxiFyreManager : IDisposable
             _process.BeginOutputReadLine();
             _process.BeginErrorReadLine();
 
-            _logger.Success($"ProxiFyre started (PID {_process.Id}) routing {enabledApps.Count} app(s) -> 127.0.0.1:{localSocks5Port}.");
+            StartedAtUtc = DateTimeOffset.UtcNow;
+            _logger.Success($"ProxiFyre started (PID {_process.Id}) routing {enabledApps.Count} app(s) (TCP+UDP leak block) -> 127.0.0.1:{localSocks5Port}.");
             return true;
         }
         catch (Exception ex)
@@ -227,6 +244,7 @@ public sealed class ProxiFyreManager : IDisposable
                 }
                 _process.Dispose();
                 _process = null;
+                StartedAtUtc = null;
                 _logger.Info("ProxiFyre stopped.");
             }
         }
@@ -279,7 +297,7 @@ public sealed class ProxiFyreManager : IDisposable
         public string Socks5Transport { get; set; } = "TCP";
 
         [JsonPropertyName("supportedProtocols")]
-        public List<string> SupportedProtocols { get; set; } = new() { "TCP" };
+        public List<string> SupportedProtocols { get; set; } = new() { "TCP", "UDP" };
 
         [JsonPropertyName("supportedAddressFamilies")]
         public List<string> SupportedAddressFamilies { get; set; } = new() { "IPv4", "IPv6" };

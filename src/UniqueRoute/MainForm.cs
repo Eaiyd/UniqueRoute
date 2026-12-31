@@ -40,6 +40,7 @@ public sealed class MainForm : Form
     private Label _lblSourceBadge = null!;
     private Label _lblLatency = null!;
     private Label _lblKillSwitch = null!;
+    private Label _lblProxiFyreLive = null!;
 
     // Primary Action Row
     private Button _btnConnect = null!;
@@ -58,6 +59,7 @@ public sealed class MainForm : Form
     private TextBox _txtHealthUrl = null!;
     private Label _lblHealthResult = null!;
     private Label _lblNoLeakResult = null!;
+    private Label _lblAppCheckResult = null!;
 
     // Tab 2: Sources & Settings
     private CheckBox _chkTor = null!;
@@ -108,6 +110,11 @@ public sealed class MainForm : Form
             PerConnectionCandidateProvider = AcquireFreshUniqueForConnectionAsync
         };
         _proxiFyre = new ProxiFyreManager(_logger, _processCleanup);
+        _proxiFyre.ProcessExitedUnexpectedly += _ =>
+        {
+            if (!IsDisposed && !_shuttingDown)
+                try { BeginInvoke(UpdateHeaderVisuals); } catch { }
+        };
         _deps = new DependencyManager(_logger);
 
         _socks5Server.UpstreamError += msg =>
@@ -232,7 +239,7 @@ public sealed class MainForm : Form
         var layout = new TableLayoutPanel
         {
             Dock = DockStyle.Top,
-            ColumnCount = 5,
+            ColumnCount = 6,
             RowCount = 1,
             AutoSize = true,
             AutoSizeMode = AutoSizeMode.GrowAndShrink,
@@ -243,6 +250,7 @@ public sealed class MainForm : Form
         layout.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize)); // Source
         layout.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize)); // Latency
         layout.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize)); // Kill-Switch
+        layout.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize)); // ProxiFyre Live
 
         _lblStatusBadge = new Label
         {
@@ -331,7 +339,19 @@ public sealed class MainForm : Form
         layout.Controls.Add(ipFlow, 1, 0);
         layout.Controls.Add(_lblSourceBadge, 2, 0);
         layout.Controls.Add(_lblLatency, 3, 0);
+        _lblProxiFyreLive = new Label
+        {
+            Text = "ProxiFyre: OFF",
+            AutoSize = true,
+            Padding = new Padding(10, 5, 10, 5),
+            Margin = new Padding(6, 2, 0, 2),
+            BackColor = BorderColor,
+            ForeColor = MutedColor,
+            Font = new Font("Segoe UI", 8.5f, FontStyle.Bold),
+            Anchor = AnchorStyles.Right
+        };
         layout.Controls.Add(_lblKillSwitch, 4, 0);
+        layout.Controls.Add(_lblProxiFyreLive, 5, 0);
 
         card.Controls.Add(layout);
         return card;
@@ -482,16 +502,27 @@ public sealed class MainForm : Form
         btnRemoveExe.Margin = new Padding(8, 0, 0, 0);
         btnRemoveExe.Click += OnRemoveExeClicked;
 
-        var lblAppsHint = new Label
+        var btnLaunchApp = CreateStyledButton("Launch Selected App", ConnectedColor, Color.FromArgb(10, 20, 12), 160, 32);
+        btnLaunchApp.Margin = new Padding(8, 0, 0, 0);
+        btnLaunchApp.Click += OnLaunchSelectedAppClicked;
+
+        var btnCheckApp = CreateStyledButton("Check App Routing", BorderColor, TextColor, 150, 32);
+        btnCheckApp.Margin = new Padding(8, 0, 0, 0);
+        btnCheckApp.Click += OnCheckAppRoutingClicked;
+
+        _lblAppCheckResult = new Label
         {
-            Text = "Only checked apps route through UniqueRoute. Rest of Windows stays on your normal ISP.",
+            Text = "Select an app and click Check App Routing after connecting.",
             AutoSize = true,
             ForeColor = MutedColor,
-            Margin = new Padding(14, 8, 0, 0)
+            Margin = new Padding(12, 8, 0, 0)
         };
+        toolbar.WrapContents = true;
         toolbar.Controls.Add(btnAddExe);
         toolbar.Controls.Add(btnRemoveExe);
-        toolbar.Controls.Add(lblAppsHint);
+        toolbar.Controls.Add(btnLaunchApp);
+        toolbar.Controls.Add(btnCheckApp);
+        toolbar.Controls.Add(_lblAppCheckResult);
 
         _gridApps = CreateDarkGrid();
         _gridApps.Columns.Add(new DataGridViewCheckBoxColumn { Name = "Enabled", HeaderText = "Enabled", Width = 75 });
@@ -1234,6 +1265,147 @@ public sealed class MainForm : Form
         }
     }
 
+    private void OnLaunchSelectedAppClicked(object? sender, EventArgs e)
+    {
+        if (_gridApps.SelectedRows.Count == 0)
+        {
+            MessageBox.Show("Select an app in the list first.", "UniqueRoute", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            return;
+        }
+        var idx = _gridApps.SelectedRows[0].Index;
+        if (idx < 0 || idx >= _config.TargetApps.Count) return;
+
+        var entry = _config.TargetApps[idx];
+        if (!File.Exists(entry.FilePath))
+        {
+            MessageBox.Show($"Executable not found:\n{entry.FilePath}", "UniqueRoute", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            return;
+        }
+
+        if (_state != EngineConnectionState.Connected || !_proxiFyre.IsRunning)
+        {
+            var res = MessageBox.Show(
+                "UniqueRoute or ProxiFyre is NOT running yet.\n\nIf you launch this app now, it will use your real ISP IP.\n\nLaunch anyway?",
+                "Not Connected",
+                MessageBoxButtons.YesNo,
+                MessageBoxIcon.Warning);
+            if (res != DialogResult.Yes) return;
+        }
+
+        try
+        {
+            var exeNameNoExt = Path.GetFileNameWithoutExtension(entry.FilePath);
+            var existing = Process.GetProcessesByName(exeNameNoExt);
+            if (existing.Length > 0)
+            {
+                _logger.Warn($"{entry.FileName} already has {existing.Length} running process(es). Close them fully first so ProxiFyre captures the fresh process tree.");
+                foreach (var p in existing) p.Dispose();
+            }
+
+            Process.Start(new ProcessStartInfo
+            {
+                FileName = entry.FilePath,
+                WorkingDirectory = Path.GetDirectoryName(entry.FilePath) ?? string.Empty,
+                UseShellExecute = true
+            });
+            _logger.Success($"Launched {entry.FileName} through UniqueRoute.");
+            _lblAppCheckResult.ForeColor = ConnectedColor;
+            _lblAppCheckResult.Text = $"Launched {entry.FileName} — click Check App Routing after making a request.";
+        }
+        catch (Exception ex)
+        {
+            _logger.Error($"Failed launching {entry.FileName}", ex);
+            _lblAppCheckResult.ForeColor = ErrorColor;
+            _lblAppCheckResult.Text = $"Launch failed: {ex.Message}";
+        }
+    }
+
+    private void OnCheckAppRoutingClicked(object? sender, EventArgs e)
+    {
+        if (_gridApps.SelectedRows.Count == 0 && _config.TargetApps.Count > 0)
+            _gridApps.Rows[0].Selected = true;
+
+        if (_gridApps.SelectedRows.Count == 0)
+        {
+            _lblAppCheckResult.ForeColor = WarningColor;
+            _lblAppCheckResult.Text = "No target .exe added yet.";
+            return;
+        }
+
+        var idx = _gridApps.SelectedRows[0].Index;
+        if (idx < 0 || idx >= _config.TargetApps.Count) return;
+
+        var entry = _config.TargetApps[idx];
+        bool connected = _state == EngineConnectionState.Connected;
+        bool pfRunning = _proxiFyre.IsRunning;
+        long totalRouted = _socks5Server.TotalRoutedConnections;
+        var lastRouted = _socks5Server.LastRoutedAt;
+        var pfStarted = _proxiFyre.StartedAtUtc;
+
+        int runningCount = 0;
+        int startedBeforePf = 0;
+        try
+        {
+            var procs = Process.GetProcessesByName(Path.GetFileNameWithoutExtension(entry.FilePath));
+            runningCount = procs.Length;
+            foreach (var p in procs)
+            {
+                try
+                {
+                    if (pfStarted.HasValue && p.StartTime.ToUniversalTime() < pfStarted.Value.UtcDateTime)
+                        startedBeforePf++;
+                }
+                catch { }
+                finally { p.Dispose(); }
+            }
+        }
+        catch { }
+
+        string msg;
+        Color color;
+
+        if (!connected)
+        {
+            msg = $"NOT CONNECTED — Click Connect first ({entry.FileName}).";
+            color = ErrorColor;
+        }
+        else if (!pfRunning)
+        {
+            msg = "FAIL — ProxiFyre is NOT running! Check Logs & Setup.";
+            color = ErrorColor;
+        }
+        else if (!entry.Enabled)
+        {
+            msg = $"DISABLED — Check the Enabled box for {entry.FileName}.";
+            color = WarningColor;
+        }
+        else if (runningCount == 0)
+        {
+            msg = $"READY — {entry.FileName} is not running yet. Click Launch Selected App.";
+            color = WarningColor;
+        }
+        else if (startedBeforePf > 0)
+        {
+            msg = $"WARNING — {startedBeforePf}/{runningCount} {entry.FileName} process(es) started BEFORE ProxiFyre! Fully close & relaunch.";
+            color = WarningColor;
+        }
+        else if (totalRouted == 0)
+        {
+            msg = $"WAITING — {entry.FileName} running ({runningCount} proc), 0 proxied connections seen yet.";
+            color = WarningColor;
+        }
+        else
+        {
+            var ago = lastRouted.HasValue ? $"{(int)Math.Max(0, (DateTimeOffset.UtcNow - lastRouted.Value).TotalSeconds)}s ago" : "now";
+            msg = $"ACTIVE — {entry.FileName} ({runningCount} proc), {totalRouted} proxied connection(s) routed (last {ago}).";
+            color = ConnectedColor;
+        }
+
+        _lblAppCheckResult.ForeColor = color;
+        _lblAppCheckResult.Text = msg;
+        _logger.Log(color == ConnectedColor ? LogLevel.Success : (color == ErrorColor ? LogLevel.Error : LogLevel.Warning), $"App check: {msg}");
+    }
+
     private void OnTargetAppCellChanged(object? sender, DataGridViewCellEventArgs e)
     {
         if (e.RowIndex < 0 || e.RowIndex >= _config.TargetApps.Count) return;
@@ -1398,6 +1570,12 @@ public sealed class MainForm : Form
         bool armed = _socks5Server.KillSwitchArmed;
         _lblKillSwitch.Text = armed ? "Kill-Switch: ARMED" : "Kill-Switch: STANDBY";
         _lblKillSwitch.ForeColor = armed ? ConnectedColor : MutedColor;
+        if (_lblProxiFyreLive != null)
+        {
+            bool pfRunning = _proxiFyre.IsRunning;
+            _lblProxiFyreLive.Text = pfRunning ? "ProxiFyre: RUNNING" : "ProxiFyre: OFF";
+            _lblProxiFyreLive.ForeColor = pfRunning ? ConnectedColor : (_state == EngineConnectionState.Connected ? ErrorColor : MutedColor);
+        }
 
         _btnConnect.Enabled = _state is EngineConnectionState.Disconnected or EngineConnectionState.Error;
         _btnRefresh.Enabled = _state is EngineConnectionState.Connected or EngineConnectionState.Error;
@@ -1422,6 +1600,12 @@ public sealed class MainForm : Form
         _lblWarmCount.Text = _healthPool.WarmReadyCount.ToString();
         _lblSkippedCount.Text = _healthPool.SkippedCount.ToString();
         _lblRawPoolCount.Text = _healthPool.RawPoolCount.ToString();
+        if (_lblProxiFyreLive != null)
+        {
+            bool pfRunning = _proxiFyre.IsRunning;
+            _lblProxiFyreLive.Text = pfRunning ? "ProxiFyre: RUNNING" : "ProxiFyre: OFF";
+            _lblProxiFyreLive.ForeColor = pfRunning ? ConnectedColor : (_state == EngineConnectionState.Connected ? ErrorColor : MutedColor);
+        }
     }
 
     private void OnLogEntryAdded(LogEntry entry)

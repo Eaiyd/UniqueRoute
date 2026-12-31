@@ -17,6 +17,8 @@ public sealed class LocalSocks5Server : IDisposable
     private readonly LoggerService _logger;
     private readonly ConcurrentDictionary<long, ActiveRelay> _activeRelays = new();
     private long _nextRelayId;
+    private long _totalRoutedConnections;
+    private long _lastRoutedTicks;
 
     private TcpListener? _listener;
     private CancellationTokenSource? _cts;
@@ -32,6 +34,15 @@ public sealed class LocalSocks5Server : IDisposable
     public bool KillSwitchArmed => _killSwitchArmed;
     public ProxyCandidate? ActiveCandidate => _activeCandidate;
     public int ActiveConnectionCount => _activeRelays.Count;
+    public long TotalRoutedConnections => Interlocked.Read(ref _totalRoutedConnections);
+    public DateTimeOffset? LastRoutedAt
+    {
+        get
+        {
+            var ticks = Interlocked.Read(ref _lastRoutedTicks);
+            return ticks == 0 ? null : new DateTimeOffset(ticks, TimeSpan.Zero);
+        }
+    }
 
     public event Action<string>? UpstreamError;
     public Func<CancellationToken, Task<ProxyCandidate?>>? PerConnectionCandidateProvider { get; set; }
@@ -108,6 +119,8 @@ public sealed class LocalSocks5Server : IDisposable
         _listener = new TcpListener(IPAddress.Loopback, port);
         _listener.Start(256);
         ListeningPort = port;
+        Interlocked.Exchange(ref _totalRoutedConnections, 0);
+        Interlocked.Exchange(ref _lastRoutedTicks, 0);
         _killSwitchArmed = true;
 
         _logger.Success($"Local SOCKS5 server listening on 127.0.0.1:{port} (fail-closed kill-switch ARMED).");
@@ -306,6 +319,8 @@ public sealed class LocalSocks5Server : IDisposable
             // Success reply to ProxiFyre
             await SendSocks5ReplyAsync(stream, 0x00, ct).ConfigureAwait(false);
 
+            Interlocked.Increment(ref _totalRoutedConnections);
+            Interlocked.Exchange(ref _lastRoutedTicks, DateTimeOffset.UtcNow.Ticks);
             relayId = Interlocked.Increment(ref _nextRelayId);
             var relay = new ActiveRelay(client, upstream);
             _activeRelays[relayId] = relay;
