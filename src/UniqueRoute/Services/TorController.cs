@@ -75,15 +75,16 @@ public sealed class TorController : IDisposable
         var sb = new StringBuilder();
         sb.AppendLine($"SocksPort 127.0.0.1:{socksPort}");
         sb.AppendLine($"ControlPort 127.0.0.1:{controlPort}");
-        sb.AppendLine($"DataDirectory \"{TorDataDir}\"");
+        static string TorPath(string p) => p.Replace('\\', '/');
+        sb.AppendLine($"DataDirectory \"{TorPath(TorDataDir)}\"");
         sb.AppendLine("CookieAuthentication 1");
-        sb.AppendLine($"CookieAuthFile \"{CookieFilePath}\"");
+        sb.AppendLine($"CookieAuthFile \"{TorPath(CookieFilePath)}\"");
         sb.AppendLine("AvoidDiskWrites 1");
         sb.AppendLine("NewCircuitPeriod 30");
         sb.AppendLine("MaxCircuitDirtiness 600");
         sb.AppendLine("Log notice stdout");
-        if (!string.IsNullOrEmpty(geoIpPath)) sb.AppendLine($"GeoIPFile \"{geoIpPath}\"");
-        if (!string.IsNullOrEmpty(geoIp6Path)) sb.AppendLine($"GeoIPv6File \"{geoIp6Path}\"");
+        if (!string.IsNullOrEmpty(geoIpPath)) sb.AppendLine($"GeoIPFile \"{TorPath(geoIpPath)}\"");
+        if (!string.IsNullOrEmpty(geoIp6Path)) sb.AppendLine($"GeoIPv6File \"{TorPath(geoIp6Path)}\"");
 
         File.WriteAllText(torrcPath, sb.ToString(), new UTF8Encoding(false));
 
@@ -108,7 +109,7 @@ public sealed class TorController : IDisposable
             {
                 bootstrapped.TrySetResult(true);
             }
-            else if (e.Data.Contains("[err]", StringComparison.OrdinalIgnoreCase))
+            else if (e.Data.Contains("[err]", StringComparison.OrdinalIgnoreCase) || e.Data.Contains("[warn]", StringComparison.OrdinalIgnoreCase))
             {
                 _logger.Warn($"Tor: {e.Data}");
             }

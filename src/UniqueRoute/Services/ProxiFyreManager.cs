@@ -17,6 +17,7 @@ public sealed class ProxiFyreManager : IDisposable
     private readonly LoggerService _logger;
     private readonly ProcessCleanup _processCleanup;
     private Process? _process;
+    private volatile bool _intentionalStop;
     private bool _disposed;
 
     public string ProxiFyreDir => Path.Combine(AppContext.BaseDirectory, "deps", "proxifyre");
@@ -204,9 +205,10 @@ public sealed class ProxiFyreManager : IDisposable
             };
             _process.Exited += (s, _) =>
             {
+                if (_intentionalStop || _disposed) return;
                 int code = -1;
                 try { if (s is Process proc) code = proc.ExitCode; } catch { }
-                _logger.Error($"ProxiFyre.exe exited (code {code}). Per-app routing is STOPPED.");
+                _logger.Error($"ProxiFyre.exe exited unexpectedly (code {code}). Per-app routing is STOPPED.");
                 ProcessExitedUnexpectedly?.Invoke(code);
             };
 
@@ -220,6 +222,7 @@ public sealed class ProxiFyreManager : IDisposable
             _process.BeginOutputReadLine();
             _process.BeginErrorReadLine();
 
+            _intentionalStop = false;
             StartedAtUtc = DateTimeOffset.UtcNow;
             _logger.Success($"ProxiFyre started (PID {_process.Id}) routing {enabledApps.Count} app(s) (TCP+UDP leak block) -> 127.0.0.1:{localSocks5Port}.");
             return true;
@@ -233,6 +236,7 @@ public sealed class ProxiFyreManager : IDisposable
 
     public void Stop()
     {
+        _intentionalStop = true;
         try
         {
             if (_process != null)
