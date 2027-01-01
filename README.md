@@ -2,6 +2,17 @@
 
 Per-application rotating unique-IP router for Windows (C# / .NET 8.0 WinForms).
 
+## Download (No Login Required)
+
+| Edition | Download | Best For |
+| --- | --- | --- |
+| **Windows Installer** | **[Download UniqueRoute-Setup.exe](https://github.com/Eaiyd/UniqueRoute/releases/latest/download/UniqueRoute-Setup.exe)** | Recommended — installs cleanly with Start Menu shortcut, optional Desktop shortcut, and uninstaller |
+| **Portable EXE** | **[Download UniqueRoute.exe](https://github.com/Eaiyd/UniqueRoute/releases/latest/download/UniqueRoute.exe)** | Single-file executable you can run from any writable folder without installing |
+
+You can also browse all versions on the **[Releases page](https://github.com/Eaiyd/UniqueRoute/releases/latest)**.
+
+---
+
 Select **any** Windows `.exe` (with optional child-process inheritance for WebView2/Electron helpers) and route only its outbound TCP traffic through a rotating, never-before-used public IP—leaving the rest of Windows completely untouched on your normal ISP connection.
 
 ## Architecture
@@ -18,7 +29,7 @@ Select **any** Windows `.exe` (with optional child-process inheritance for WebVi
 
 ## First-Time Setup
 
-1. Run `UniqueRoute.exe` from a writable folder (e.g., `C:\Tools\UniqueRoute\`) — it requests Administrator elevation for packet filtering.
+1. Install and launch **UniqueRoute** (`UniqueRoute-Setup.exe`) — or run the portable `UniqueRoute.exe` from a writable folder. It requests Administrator elevation for packet filtering.
 2. Open the **Logs & Setup** tab:
    - Install **Windows Packet Filter** from the official installer page (`https://www.ntkernel.com/windows-packet-filter/download/`).
    - Click **Download / Verify Dependencies** to fetch ProxiFyre (`deps/proxifyre/`) and Tor Expert Bundle (`deps/tor/`), or extract them manually into those folders.
@@ -33,4 +44,4 @@ Select **any** Windows `.exe` (with optional child-process inheritance for WebVi
 
 ## Building via GitHub Actions
 
-Push this repository to GitHub (branch `main` or `master`). The `.github/workflows/build-exe.yml` workflow builds and publishes a self-contained single-file `UniqueRoute.exe` artifact (`UniqueRoute-win-x64`) with `PublishTrimmed=false`.
+Push to `main` or `master`. The `.github/workflows/bootstrap.yml` workflow builds both the portable `UniqueRoute.exe` and the Inno Setup installer `UniqueRoute-Setup.exe`, then publishes them to the latest public GitHub Release automatically.
