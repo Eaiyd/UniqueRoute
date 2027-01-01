@@ -23,15 +23,15 @@ jobs:
         run: |
           $b64 = (Get-Content -Path "UniqueRoute-bundle.txt" -Raw) -replace '\s+', ''
           $bytes = [Convert]::FromBase64String($b64)
-          [IO.File]::WriteAllBytes("[invalid URL]", $bytes)
-          Expand-Archive -Path "[invalid URL]" -DestinationPath "_unpacked" -Force
+          [IO.File]::WriteAllBytes("UniqueRoute-repo.zip", $bytes)
+          Expand-Archive -Path "UniqueRoute-repo.zip" -DestinationPath "_unpacked" -Force
           $src = Join-Path "_unpacked" "UniqueRoute"
           Get-ChildItem -Path $src -Force | Where-Object { $_.Name -ne ".github" } | ForEach-Object { Copy-Item -Path $_.FullName -Destination "." -Recurse -Force }
           Remove-Item -Path "_unpacked" -Recurse -Force
-          Remove-Item -Path "[invalid URL]" -Force
+          Remove-Item -Path "UniqueRoute-repo.zip" -Force
           Remove-Item -Path "UniqueRoute-bundle.txt" -Force
-          git config [invalid URL] "github-actions[bot]"
-          git config [invalid URL] "41898282+github-actions[bot]@users.noreply.github.com"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add -A
           git commit -m "Add complete UniqueRoute .NET 8 WinForms source code"
           git push
@@ -78,7 +78,7 @@ jobs:
           if (-not (Test-Path $iscc)) {
             choco install innosetup --no-progress -y
           }
-          & $iscc /DMyAppVersion="${{ [invalid URL]_version }}" installer/UniqueRoute.iss
+          & $iscc /DMyAppVersion="${{ steps.version.outputs.app_version }}" installer/UniqueRoute.iss
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Verify output binaries
@@ -110,8 +110,8 @@ jobs:
         if: github.event_name != 'pull_request'
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v${{ [invalid URL]_version }}
-          name: UniqueRoute v${{ [invalid URL]_version }}
+          tag_name: v${{ steps.version.outputs.app_version }}
+          name: UniqueRoute v${{ steps.version.outputs.app_version }}
           make_latest: true
           body: |
             ### Direct Downloads (Windows 10/11, x64 — no login required)
