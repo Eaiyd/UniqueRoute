@@ -1,4 +1,4 @@
-name: Unpack & Build UniqueRoute
+name: Build & Publish UniqueRoute
 
 on:
   push:
@@ -23,15 +23,15 @@ jobs:
         run: |
           $b64 = (Get-Content -Path "UniqueRoute-bundle.txt" -Raw) -replace '\s+', ''
           $bytes = [Convert]::FromBase64String($b64)
-          [IO.File]::WriteAllBytes("UniqueRoute-repo.zip", $bytes)
-          Expand-Archive -Path "UniqueRoute-repo.zip" -DestinationPath "_unpacked" -Force
+          [IO.File]::WriteAllBytes("[invalid URL]", $bytes)
+          Expand-Archive -Path "[invalid URL]" -DestinationPath "_unpacked" -Force
           $src = Join-Path "_unpacked" "UniqueRoute"
           Get-ChildItem -Path $src -Force | Where-Object { $_.Name -ne ".github" } | ForEach-Object { Copy-Item -Path $_.FullName -Destination "." -Recurse -Force }
           Remove-Item -Path "_unpacked" -Recurse -Force
-          Remove-Item -Path "UniqueRoute-repo.zip" -Force
+          Remove-Item -Path "[invalid URL]" -Force
           Remove-Item -Path "UniqueRoute-bundle.txt" -Force
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git config [invalid URL] "github-actions[bot]"
+          git config [invalid URL] "41898282+github-actions[bot]@users.noreply.github.com"
           git add -A
           git commit -m "Add complete UniqueRoute .NET 8 WinForms source code"
           git push
@@ -40,6 +40,16 @@ jobs:
         uses: actions/setup-dotnet@v4
         with:
           dotnet-version: '8.0.x'
+
+      - name: Read version from csproj
+        id: version
+        shell: pwsh
+        run: |
+          [xml]$proj = Get-Content "src/UniqueRoute/UniqueRoute.csproj"
+          $ver = $proj.Project.PropertyGroup.Version | Where-Object { $_ } | Select-Object -First 1
+          if (-not $ver) { $ver = "1.0.0" }
+          Write-Host "Detected version: $ver"
+          "app_version=$ver" >> $env:GITHUB_OUTPUT
 
       - name: Restore dependencies
         run: dotnet restore src/UniqueRoute/UniqueRoute.csproj -r win-x64
@@ -61,22 +71,58 @@ jobs:
             -p:DebugSymbols=false `
             -o publish/win-x64
 
-      - name: Verify output artifact
+      - name: Build Windows Installer (Inno Setup)
         shell: pwsh
         run: |
-          $exe = Join-Path "publish/win-x64" "UniqueRoute.exe"
-          if (-not (Test-Path $exe)) {
-            Write-Error "Expected artifact not found: $exe"
-            exit 1
+          $iscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) {
+            choco install innosetup --no-progress -y
           }
-          $sizeMb = [math]::Round((Get-Item $exe).Length / 1MB, 2)
-          Write-Host "Successfully built UniqueRoute.exe ($sizeMb MB)"
-          Get-ChildItem -Path "publish/win-x64"
+          & $iscc /DMyAppVersion="${{ [invalid URL]_version }}" installer/UniqueRoute.iss
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-      - name: Upload UniqueRoute.exe artifact
+      - name: Verify output binaries
+        shell: pwsh
+        run: |
+          $exe = "publish/win-x64/UniqueRoute.exe"
+          $setup = "installer/output/UniqueRoute-Setup.exe"
+          foreach ($f in @($exe, $setup)) {
+            if (-not (Test-Path $f)) {
+              Write-Error "Expected output not found: $f"
+              exit 1
+            }
+            $sizeMb = [math]::Round((Get-Item $f).Length / 1MB, 2)
+            $hash = (Get-FileHash -Path $f -Algorithm SHA256).Hash.ToLower()
+            Write-Host "Built $f ($sizeMb MB) SHA-256: $hash"
+          }
+
+      - name: Upload workflow artifacts
         uses: actions/upload-artifact@v4
         with:
           name: UniqueRoute-win-x64
-          path: publish/win-x64/UniqueRoute.exe
+          path: |
+            publish/win-x64/UniqueRoute.exe
+            installer/output/UniqueRoute-Setup.exe
           if-no-files-found: error
           retention-days: 30
+
+      - name: Publish public GitHub Release (no login required to download)
+        if: github.event_name != 'pull_request'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v${{ [invalid URL]_version }}
+          name: UniqueRoute v${{ [invalid URL]_version }}
+          make_latest: true
+          body: |
+            ### Direct Downloads (Windows 10/11, x64 — no login required)
+
+            - **Installer (`UniqueRoute-Setup.exe`):** Recommended. Installs to `Program Files\UniqueRoute`, creates Start Menu & optional Desktop shortcuts, and adds an uninstaller in Windows Settings.
+            - **Portable (`UniqueRoute.exe`):** Single-file standalone executable. Run from any writable folder (no install required).
+
+            ### First-Time Setup
+            1. Launch **UniqueRoute** (it requests Administrator elevation for packet filtering).
+            2. Open **Logs & Setup**: install **Windows Packet Filter** and click **Download / Verify Dependencies**.
+            3. On **Dashboard**, click **Add .exe...** to pick your target app, then click **Connect**.
+          files: |
+            installer/output/UniqueRoute-Setup.exe
+            publish/win-x64/UniqueRoute.exe
